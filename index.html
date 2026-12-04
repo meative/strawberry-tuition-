@@ -3939,6 +3939,13 @@ function cbCollectMfRows(){
        const tax=tk?((a&&a.tax)||''):(r.tax||(a&&a.tax)||'');
        add(mo,r.day,a?cbAcctName(acct):'',tax,`${r.receiptNo?r.receiptNo+' ':''}${r.shop||''}${r.shop&&r.item?'　':''}${r.item||''}${tk?tk.suffix:''}`,0,Number(r.amt)||0);return; /* SF-ACCT99-20260908 */
      }
+     // 入金（返金など。現金補充・締め以外の kind==='in'）：勘定科目コード・税区分・摘要は出金行と同じ作りで「入金」列へ。
+     // 従来はどの分岐にも当たらず無言で出力から落ちていた（画面残高・CSVには出ていた） /* SF-MFREFUND-20261204 */
+     if(r.kind==='in'){
+       const acct=+r.acct;
+       const a=CB_ACCT_BY[acct];
+       add(mo,r.day,a?cbAcctName(acct):'',(r.tax||(a&&a.tax)||''),`${r.receiptNo?r.receiptNo+' ':''}${r.shop||''}${r.shop&&r.item?'　':''}${r.item||''}`,Number(r.amt)||0,0);return;
+     }
    });
  });
  // 売上（通常側のみ）：新規入園（振込）・タイムリー（現金）。イベントモードでは載せない（SF-EVMF-20261009）
@@ -3963,6 +3970,7 @@ function cbCollectMfRowsExtra(){
    if(r.isCash&&r.kind==='in'&&!r.isClose){add(mo,r.day,cbHqAcct().acctName,(r.tax||'対象外'),'現金入金（補充）',Number(r.amt)||0,0,0,true);return;} /* SF-HQCASH-V2-20261002 */
    if(r.isClose){if(r.carry)return;add(mo,r.day,cbHqAcct().acctName,'対象外','預金振替',0,Number(r.amt)||0,9,true);return;} /* SF-HQCASH-20261002 */
    if(r.kind==='out'){const tk=cbTatekaeRule(r);const acct=tk?tk.acct:+r.acct;const a=CB_ACCT_BY[acct];add(mo,r.day,a?cbAcctName(acct):'',tk?((a&&a.tax)||''):(r.tax||(a&&a.tax)||''),`${r.receiptNo?r.receiptNo+' ':''}${r.shop||''}${r.shop&&r.item?'　':''}${r.item||''}${tk?tk.suffix:''}`,0,Number(r.amt)||0);return;} /* SF-ACCT99-20260908 / SF-OAKTREE-TATEKAE-20261002 */
+   if(r.kind==='in'){const acct=+r.acct;const a=CB_ACCT_BY[acct];add(mo,r.day,a?cbAcctName(acct):'',(r.tax||(a&&a.tax)||''),`${r.receiptNo?r.receiptNo+' ':''}${r.shop||''}${r.shop&&r.item?'　':''}${r.item||''}`,Number(r.amt)||0,0);return;} /* SF-MFREFUND-20261204 : 返金などの入金行（通常経路と同じ扱い） */
  });
  items.sort((a,b)=>(a.order-b.order)||(a.dnum-b.dnum));
  return items;
@@ -4250,7 +4258,7 @@ function cbShowPreview(){
    const uFuriSum=uni.filter(it=>String(it.tekiyo).indexOf('【振込】')>=0).reduce((s,it)=>s+(it.inn||0),0);
    const uHojuSum=uni.filter(it=>(it.hq||it.acctName==='普通預金')&&it.order!==-1&&it.inn>0).reduce((s,it)=>s+(it.inn||0),0); // 現金補充 /* SF-HQCASH-V2-20261002 : 補充の科目が現金になっても拾う */
    const uExpSum=uni.filter(it=>!((it.hq||it.acctName==='普通預金')&&it.out>0)).reduce((s,it)=>s+(it.out||0),0); // 経費（締めの預金振替は除く）/* SF-HQCASH-20261002 : 締めの科目が現金になっても hq フラグで除外 */
-   const inTotal=openSum+uHojuSum+uCashSum+uFuriSum;
+   const inTotal=uni.reduce((s,it)=>s+(it.inn||0),0); /* SF-MFREFUND-20261204 : 返金など区分外の入金も含めた全入金の合計（従来の4区分の和は既存データでは同値） */
    const exd=cbExtraDef();
    const evOnly=(!exd&&cbMode==='event'); /* SF-EVMF-20261009 : イベント画面の総合タブはイベント帳簿だけ */
    const mfTitle=exd?`${exd.disp} 経費（マネーフォワード出力用・この帳簿だけ）`:(evOnly?'イベント（マネーフォワード出力用・イベント出納帳だけ）':'総合（マネーフォワード出力用・通常の出納帳＋売上）'); /* SF-EVMF-V2-20261009 */
