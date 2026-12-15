@@ -1664,6 +1664,23 @@ function initOptsSum(n){ // 新規入園の初回オプション合計
 /* SF-SHINKYU-CHIRUGA-20261002 : チルガからの進級（登録＋進級のご案内）。幼稚舎でのみ使う。
    登録した園児は roster に shinkyu/shinkyuYM/fromPark 付きで入る（保存・クラウド同期・園別slice は
    roster 丸ごと保存のため自動で乗る）。isNew は付けない＝初回案内・初回売上の候補には一切出ない。 */
+/* SF-SHINKYU-BIRTHCHK-20261215 : 進級元の園（fromPark）の同名園児と生年月日を突き合わせる。読み取りのみ。
+   園別アカウントでは進級元の台帳がメモリに無いので、進級元の園ドキュメントを1回だけ読む（失敗・4秒超は「不一致なし」扱い）。
+   両方に生年月日が入っていて日付が違うときだけ {name,birth} を返す。片方が未入力なら警告しない。 */
+function _ymdKey(b){ const s=String(b||'').trim(); if(!s)return ''; const d=new Date(s); if(isNaN(d.getTime()))return ''; return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
+function _nameKey(s){ return String(s||'').replace(/[\s\u3000]/g,''); }
+function shinkyuBirthMismatchIn(n,list){ const nk=_nameKey(n&&n.name), bk=_ymdKey(n&&n.birth); if(!nk||!bk)return null;
+ const cands=(list||[]).filter(r=>r&&r!==n&&!r.shinkyu&&r.park===n.fromPark&&_nameKey(r.name)===nk&&_ymdKey(r.birth));
+ if(!cands.length||cands.some(r=>_ymdKey(r.birth)===bk))return null; // 同名で生年月日が一致する園児が1人でもいれば問題なし
+ return {name:cands[0].name,birth:cands[0].birth}; }
+function shinkyuBirthMismatch(n){
+ const local=roster.filter(r=>r&&r.park===n.fromPark&&!r.shinkyu);
+ if(local.length) return Promise.resolve(shinkyuBirthMismatchIn(n,local)); // 全園を1つで持っている場合はメモリ内で判定
+ const gid=(typeof PARK_TO_GARDEN!=='undefined')?PARK_TO_GARDEN[n.fromPark]:null;
+ if(!cloudDB||!gid||!_ymdKey(n.birth)) return Promise.resolve(null);
+ const read=cloudDB.collection('gardens').doc(gid).get().then(snap=>{ if(!snap||!snap.exists)return null; let p; try{p=JSON.parse(snap.data().payload||'{}');}catch(e){return null;} return shinkyuBirthMismatchIn(n,p.roster||[]); }).catch(()=>null);
+ return Promise.race([read,new Promise(res=>setTimeout(()=>res(null),4000))]);
+}
 function shinkyuDebitDefault(ymStr){ // 引落日の既定＝請求月の前月27日（翌月分を前月末に引き落とす既存ルール）
  const m=String(ymStr||'').match(/^(\d{4})-(\d{1,2})/); if(!m)return todayYMD();
  let y=+m[1],mo=+m[2]-1; if(mo<1){mo=12;y--;}
@@ -1826,9 +1843,15 @@ function renderShinkyu(){
  document.querySelectorAll('[data-skconfirm]').forEach(el=>{el.onclick=e=>{const i=+e.currentTarget.dataset.skconfirm;
   const n=roster[i];if(!n.name)return;
   const _fr=shinkyuFreeReason(n); /* SF-SHINKYU-FREESEL-20261009 */
-  confirmDialog(`「${n.name}」さんの進級を確定します。\n確定すると請求月（${n.shinkyuYM}）の月次計算・口座振替CSV・ルクミー出力・本部集計に ¥${(uni+(_fr?0:nyu)+tesu).toLocaleString()} が載り、園児台帳にも表示されます。${_fr?`\n（入学金は${SHINKYU_FREE_LABELS[_fr]}です）`:''}`,()=>{ /* SF-SHINKYU-SIBFREE-20261009 */
-   roster[i].confirmed=true;render();
-  },'チルガからの進級の確定','確定する');};});
+  /* SF-SHINKYU-BIRTHCHK-20261215 : 進級元の園に同名の園児がいて生年月日が違えば、確定ダイアログに警告を足す。
+     登録は止めない（確認して進められる）。進級元の台帳が読めないとき（権限・オフライン）は従来どおりの確認だけ出す。 */
+  if(window.__skChecking)return; window.__skChecking=true;
+  shinkyuBirthMismatch(n).then(mm0=>{ window.__skChecking=false;
+   const warn=mm0?`⚠ 生年月日が進級元の台帳と違います。\n　・この進級登録：${n.birth}\n　・${n.fromPark}の台帳「${mm0.name}」：${mm0.birth}\nクラスの自動判定と早割（入園時年齢）に影響します。どちらが正しいか確認してください。\n\n`:'';
+   confirmDialog(warn+`「${n.name}」さんの進級を確定します。\n確定すると請求月（${n.shinkyuYM}）の月次計算・口座振替CSV・ルクミー出力・本部集計に ¥${(uni+(_fr?0:nyu)+tesu).toLocaleString()} が載り、園児台帳にも表示されます。${_fr?`\n（入学金は${SHINKYU_FREE_LABELS[_fr]}です）`:''}`,()=>{ /* SF-SHINKYU-SIBFREE-20261009 */
+    roster[i].confirmed=true;render();
+   },'チルガからの進級の確定',mm0?'確認して確定する':'確定する');
+  });};});
  document.querySelectorAll('[data-skdel]').forEach(el=>{el.onclick=e=>{const i=+e.currentTarget.dataset.skdel;
   const nm=roster[i].name||'この園児';
   confirmDialog(`進級の登録から「${nm}」を削除します。\nこの操作は取り消せません。本当に削除しますか？`,()=>{roster.splice(i,1);render();});};});
